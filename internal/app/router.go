@@ -11,6 +11,8 @@ import (
 
 	"obraflow-back/internal/auth"
 	"obraflow-back/internal/branches"
+	"obraflow-back/internal/budgets"
+	"obraflow-back/internal/catalog"
 	"obraflow-back/internal/config"
 	"obraflow-back/internal/crm"
 	"obraflow-back/internal/crypto"
@@ -76,6 +78,8 @@ func NewRouter(deps Dependencies) http.Handler {
 	crmActivitiesHandler := crm.NewActivitiesHandler(crm.NewActivitiesService(crm.NewPGActivitiesRepository(deps.Pool)))
 	crmSurveysHandler := crm.NewSurveysHandler(crm.NewSurveysService(crm.NewPGSurveysRepository(deps.Pool)))
 	designsHandler := designs.NewHandler(designs.NewService(designs.NewPGRepository(deps.Pool)))
+	budgetsHandler := budgets.NewHandler(budgets.NewService(budgets.NewPGRepository(deps.Pool)))
+	catalogHandler := catalog.NewHandler(catalog.NewService(catalog.NewPGRepository(deps.Pool)))
 	projectsHandler := projects.NewHandler(projects.NewService(projects.NewPGRepository(deps.Pool)))
 
 	root := chi.NewRouter()
@@ -113,6 +117,8 @@ func NewRouter(deps Dependencies) http.Handler {
 		crmActivitiesHandler.RegisterRoutes(r, sec)
 		crmSurveysHandler.RegisterRoutes(r, sec)
 		designsHandler.RegisterRoutes(r, sec)
+		budgetsHandler.RegisterRoutes(r, sec)
+		catalogHandler.RegisterRoutes(r, sec)
 		projectsHandler.RegisterRoutes(r, sec)
 	})
 
