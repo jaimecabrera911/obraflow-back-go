@@ -22,6 +22,9 @@ func TestLoadFromLookup(t *testing.T) {
 	if cfg.Port != 3000 || cfg.JWTAccessTTL != 900 || cfg.MailTransport != "file" || cfg.AppURL != "http://localhost:3000" {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
+	if cfg.DefaultCurrency != "COP" {
+		t.Fatalf("expected default currency COP, got %q", cfg.DefaultCurrency)
+	}
 
 	// Short JWT secret
 	bad := map[string]string{
@@ -42,5 +45,16 @@ func TestLoadFromLookup(t *testing.T) {
 	}
 	if _, err := LoadFromLookup(lookup(badSMTP)); err == nil {
 		t.Fatal("expected error when MAIL_TRANSPORT=smtp without SMTP_URL")
+	}
+
+	// Invalid DEFAULT_CURRENCY
+	badCurrency := map[string]string{
+		"DATABASE_URL":     "postgres://u:p@localhost:5432/db",
+		"APP_URL":          "http://localhost:3000",
+		"JWT_SECRET":       "12345678901234567890123456789012",
+		"DEFAULT_CURRENCY": "COPES",
+	}
+	if _, err := LoadFromLookup(lookup(badCurrency)); err == nil {
+		t.Fatal("expected error for invalid DEFAULT_CURRENCY")
 	}
 }

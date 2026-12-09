@@ -20,6 +20,9 @@ import (
 
 var currencyRegex = regexp.MustCompile(`^[A-Za-z]{3}$`)
 
+// DefaultCurrency is the fallback currency applied when a request omits it.
+const DefaultCurrency = "COP"
+
 var DealStages = []string{
 	"prospecting",
 	"site_visit",
@@ -383,11 +386,15 @@ func (r *PGDealsRepository) MoveDealStage(ctx context.Context, id, tenantID, sta
 }
 
 type DealsService struct {
-	repo DealsRepository
+	repo            DealsRepository
+	defaultCurrency string
 }
 
-func NewDealsService(repo DealsRepository) *DealsService {
-	return &DealsService{repo: repo}
+func NewDealsService(repo DealsRepository, defaultCurrency string) *DealsService {
+	if defaultCurrency == "" {
+		defaultCurrency = DefaultCurrency
+	}
+	return &DealsService{repo: repo, defaultCurrency: defaultCurrency}
 }
 
 func (s *DealsService) ListDeals(ctx context.Context, tenantID string, query ListDealsQuery) (*ListDealsResponse, error) {
@@ -424,7 +431,7 @@ func (s *DealsService) CreateDeal(ctx context.Context, tenantID string, input Cr
 		return nil, err
 	}
 
-	currency := "USD"
+	currency := s.defaultCurrency
 	if input.Currency != nil {
 		currency = *input.Currency
 	}

@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/joho/godotenv"
 )
+
+var defaultCurrencyRegex = regexp.MustCompile(`^[A-Z]{3}$`)
 
 // Config holds validated runtime configuration loaded from environment variables.
 type Config struct {
@@ -22,6 +25,7 @@ type Config struct {
 	SMTPURL         string
 	SMTPTLSInsecure bool
 	MailFrom        string
+	DefaultCurrency string
 }
 
 // Load reads .env if present and validates all required environment variables.
@@ -93,6 +97,11 @@ func LoadFromLookup(lookup func(string) (string, bool)) (Config, error) {
 	smtpTLSInsecure := strings.EqualFold(get("SMTP_TLS_INSECURE", "false"), "true")
 	mailFrom := get("MAIL_FROM", "ObraFlow <no-reply@obraflow.local>")
 
+	defaultCurrency := strings.ToUpper(strings.TrimSpace(get("DEFAULT_CURRENCY", "COP")))
+	if !defaultCurrencyRegex.MatchString(defaultCurrency) {
+		errs = append(errs, fmt.Sprintf("DEFAULT_CURRENCY must be a 3-letter ISO code (got %q)", defaultCurrency))
+	}
+
 	if len(errs) > 0 {
 		return Config{}, fmt.Errorf("invalid environment:\n%s", strings.Join(errs, "\n"))
 	}
@@ -108,5 +117,6 @@ func LoadFromLookup(lookup func(string) (string, bool)) (Config, error) {
 		SMTPURL:         smtpURL,
 		SMTPTLSInsecure: smtpTLSInsecure,
 		MailFrom:        mailFrom,
+		DefaultCurrency: defaultCurrency,
 	}, nil
 }

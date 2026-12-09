@@ -12,12 +12,13 @@ import (
 func TestRouterPublicAndDocsEndpoints(t *testing.T) {
 	router := NewRouter(Dependencies{
 		Config: config.Config{
-			NodeEnv:      "test",
-			Port:         3000,
-			DatabaseURL:  "postgres://localhost:5432/test",
-			AppURL:       "http://localhost:3000",
-			JWTSecret:    "12345678901234567890123456789012",
-			JWTAccessTTL: 900,
+			NodeEnv:         "test",
+			Port:            3000,
+			DatabaseURL:     "postgres://localhost:5432/test",
+			AppURL:          "http://localhost:3000",
+			JWTSecret:       "12345678901234567890123456789012",
+			JWTAccessTTL:    900,
+			DefaultCurrency: "COP",
 		},
 	})
 

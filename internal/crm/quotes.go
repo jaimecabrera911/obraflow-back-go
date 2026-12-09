@@ -376,11 +376,15 @@ func BuildQuoteHeader(code, currency string, taxRate int, validUntil *time.Time,
 }
 
 type QuotesService struct {
-	repo QuotesRepository
+	repo            QuotesRepository
+	defaultCurrency string
 }
 
-func NewQuotesService(repo QuotesRepository) *QuotesService {
-	return &QuotesService{repo: repo}
+func NewQuotesService(repo QuotesRepository, defaultCurrency string) *QuotesService {
+	if defaultCurrency == "" {
+		defaultCurrency = DefaultCurrency
+	}
+	return &QuotesService{repo: repo, defaultCurrency: defaultCurrency}
 }
 
 func (s *QuotesService) ListQuotes(ctx context.Context, tenantID, dealID string) ([]QuoteResponse, error) {
@@ -414,7 +418,7 @@ func (s *QuotesService) CreateQuote(ctx context.Context, tenantID, dealID string
 		return nil, httpx.NewError(http.StatusNotFound, "NOT_FOUND", "El trato no existe")
 	}
 
-	currency := "USD"
+	currency := s.defaultCurrency
 	if input.Currency != nil {
 		currency = *input.Currency
 	}

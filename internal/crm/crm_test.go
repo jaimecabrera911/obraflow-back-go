@@ -75,13 +75,13 @@ func TestQuotePricingAndTransitions(t *testing.T) {
 	}
 
 	var apiErr *httpx.ApiError
-	svc := NewQuotesService(&fakeQuotesRepo{quote: &QuoteResponse{ID: "q1", Status: "sent"}})
+	svc := NewQuotesService(&fakeQuotesRepo{quote: &QuoteResponse{ID: "q1", Status: "sent"}}, "")
 	_, err := svc.UpdateQuote(context.Background(), "t1", "q1", UpdateQuoteInput{})
 	if !errors.As(err, &apiErr) || apiErr.Code != "QUOTE_NOT_EDITABLE" {
 		t.Fatalf("expected QUOTE_NOT_EDITABLE, got %v", err)
 	}
 
-	svcDraft := NewQuotesService(&fakeQuotesRepo{quote: &QuoteResponse{ID: "q1", Status: "draft"}})
+	svcDraft := NewQuotesService(&fakeQuotesRepo{quote: &QuoteResponse{ID: "q1", Status: "draft"}}, "")
 	_, err = svcDraft.ChangeStatus(context.Background(), "t1", "q1", "approved")
 	if !errors.As(err, &apiErr) || apiErr.Code != "QUOTE_INVALID_STATUS_TRANSITION" {
 		t.Fatalf("expected QUOTE_INVALID_STATUS_TRANSITION, got %v", err)

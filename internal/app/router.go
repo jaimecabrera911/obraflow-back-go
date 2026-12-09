@@ -73,8 +73,8 @@ func NewRouter(deps Dependencies) http.Handler {
 	branchesHandler := branches.NewHandler(branches.NewService(branches.NewPGRepository(deps.Pool)))
 
 	crmClientsHandler := crm.NewClientsHandler(crm.NewClientsService(crm.NewPGClientsRepository(deps.Pool)))
-	crmDealsHandler := crm.NewDealsHandler(crm.NewDealsService(crm.NewPGDealsRepository(deps.Pool)))
-	crmQuotesHandler := crm.NewQuotesHandler(crm.NewQuotesService(crm.NewPGQuotesRepository(deps.Pool)))
+	crmDealsHandler := crm.NewDealsHandler(crm.NewDealsService(crm.NewPGDealsRepository(deps.Pool), deps.Config.DefaultCurrency))
+	crmQuotesHandler := crm.NewQuotesHandler(crm.NewQuotesService(crm.NewPGQuotesRepository(deps.Pool), deps.Config.DefaultCurrency))
 	crmActivitiesHandler := crm.NewActivitiesHandler(crm.NewActivitiesService(crm.NewPGActivitiesRepository(deps.Pool)))
 	crmSurveysHandler := crm.NewSurveysHandler(crm.NewSurveysService(crm.NewPGSurveysRepository(deps.Pool)))
 	designsHandler := designs.NewHandler(designs.NewService(designs.NewPGRepository(deps.Pool)))
