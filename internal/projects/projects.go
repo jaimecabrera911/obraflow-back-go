@@ -2,7 +2,9 @@ package projects
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -24,8 +26,11 @@ type ProjectResponse struct {
 	BranchID         string     `json:"branchId"`
 	ClientID         string     `json:"clientId"`
 	DealID           *string    `json:"dealId"`
+	BudgetID         *string    `json:"budgetId,omitempty"`
 	Code             string     `json:"code"`
 	Name             string     `json:"name"`
+	Address          string     `json:"address"`
+	ClientName       string     `json:"clientName"`
 	Status           string     `json:"status"`
 	Currency         string     `json:"currency"`
 	InitialBudget    int64      `json:"initialBudget"`
@@ -33,6 +38,17 @@ type ProjectResponse struct {
 	StartDate        *time.Time `json:"startDate"`
 	EstimatedEndDate *time.Time `json:"estimatedEndDate"`
 	CreatedAt        time.Time  `json:"createdAt"`
+}
+
+type CreateDirectProjectInput struct {
+	Name          string  `json:"name"`
+	Address       string  `json:"address"`
+	ClientName    string  `json:"clientName"`
+	BudgetID      *string `json:"budgetId"`
+	Code          *string `json:"code"`
+	Status        *string `json:"status"`
+	Currency      *string `json:"currency"`
+	InitialBudget *int64  `json:"initialBudget"`
 }
 
 type BudgetItemResponse struct {
@@ -117,6 +133,8 @@ type CreateProjectValues struct {
 type Repository interface {
 	FindDealForTenant(ctx context.Context, dealID, tenantID string) (*DealRecord, error)
 	FindApprovedQuote(ctx context.Context, dealID, tenantID string) (*ApprovedQuote, error)
+	ListProjects(ctx context.Context, tenantID string) ([]ProjectResponse, error)
+	CreateDirectProject(ctx context.Context, tenantID string, input CreateDirectProjectInput) (*ProjectResponse, error)
 	FindProjectByID(ctx context.Context, id, tenantID string) (*ProjectWithBudget, error)
 	CreateProjectFromDeal(ctx context.Context, tenantID, dealID string, values CreateProjectValues, items []ApprovedQuoteItem) (*ProjectWithBudget, error)
 }
@@ -179,13 +197,157 @@ func (r *PGRepository) FindApprovedQuote(ctx context.Context, dealID, tenantID s
 	return &ApprovedQuote{Currency: currency, Total: total, Items: items}, nil
 }
 
+func (r *PGRepository) ListProjects(ctx context.Context, tenantID string) ([]ProjectResponse, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, COALESCE(branch_id::text, ''), COALESCE(client_id::text, ''), deal_id, budget_id, code, name, address, client_name, status, currency, initial_budget, start_date, estimated_end_date, created_at
+		FROM projects
+		WHERE tenant_id = $1
+		ORDER BY created_at DESC
+	`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := make([]ProjectResponse, 0)
+	for rows.Next() {
+		var p ProjectResponse
+		if err := rows.Scan(
+			&p.ID, &p.BranchID, &p.ClientID, &p.DealID, &p.BudgetID, &p.Code, &p.Name, &p.Address, &p.ClientName, &p.Status,
+			&p.Currency, &p.InitialBudget, &p.StartDate, &p.EstimatedEndDate, &p.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		p.StartDate = httpx.UTCPtr(p.StartDate)
+		p.EstimatedEndDate = httpx.UTCPtr(p.EstimatedEndDate)
+		p.CreatedAt = p.CreatedAt.UTC()
+		items = append(items, p)
+	}
+	return items, rows.Err()
+}
+
+type budgetChapterSeed struct {
+	Name       string `json:"name"`
+	OrderIndex int    `json:"orderIndex"`
+	OrderSnake int    `json:"order_index"`
+	Items      []struct {
+		Quantity    float64 `json:"quantity"`
+		UnitCost    float64 `json:"unitCostInternal"`
+		UnitCostSnk float64 `json:"unit_cost_internal"`
+	} `json:"items"`
+}
+
+func (r *PGRepository) CreateDirectProject(ctx context.Context, tenantID string, input CreateDirectProjectInput) (*ProjectResponse, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	code := fmt.Sprintf("OBRA-%d", time.Now().UTC().UnixMilli()%1000000)
+	if input.Code != nil && strings.TrimSpace(*input.Code) != "" {
+		code = strings.ToUpper(strings.TrimSpace(*input.Code))
+	}
+	status := "active"
+	if input.Status != nil && strings.TrimSpace(*input.Status) != "" {
+		status = strings.TrimSpace(*input.Status)
+	}
+	currency := "COP"
+	if input.Currency != nil && strings.TrimSpace(*input.Currency) != "" {
+		currency = strings.ToUpper(strings.TrimSpace(*input.Currency))
+	}
+	var initialBudget int64
+	if input.InitialBudget != nil {
+		initialBudget = *input.InitialBudget
+	}
+
+	var seededChapters []budgetChapterSeed
+	if input.BudgetID != nil && strings.TrimSpace(*input.BudgetID) != "" {
+		var rawChapters json.RawMessage
+		var budgetClientName string
+		err := tx.QueryRow(ctx, `
+			SELECT chapters, client_name FROM budgets WHERE id = $1 AND tenant_id = $2
+		`, strings.TrimSpace(*input.BudgetID), tenantID).Scan(&rawChapters, &budgetClientName)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		if err == nil {
+			_ = json.Unmarshal(rawChapters, &seededChapters)
+			if strings.TrimSpace(input.ClientName) == "" {
+				input.ClientName = budgetClientName
+			}
+			if initialBudget == 0 {
+				var total float64
+				for _, ch := range seededChapters {
+					for _, it := range ch.Items {
+						uc := it.UnitCost
+						if uc == 0 {
+							uc = it.UnitCostSnk
+						}
+						total += it.Quantity * uc
+					}
+				}
+				initialBudget = int64(total)
+			}
+		}
+	}
+
+	var p ProjectResponse
+	err = tx.QueryRow(ctx, `
+		INSERT INTO projects (tenant_id, budget_id, code, name, address, client_name, status, currency, initial_budget)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		RETURNING id, COALESCE(branch_id::text, ''), COALESCE(client_id::text, ''), deal_id, budget_id, code, name, address, client_name, status, currency, initial_budget, start_date, estimated_end_date, created_at
+	`, tenantID, input.BudgetID, code, input.Name, input.Address, input.ClientName, status, currency, initialBudget).Scan(
+		&p.ID, &p.BranchID, &p.ClientID, &p.DealID, &p.BudgetID, &p.Code, &p.Name, &p.Address, &p.ClientName, &p.Status,
+		&p.Currency, &p.InitialBudget, &p.StartDate, &p.EstimatedEndDate, &p.CreatedAt,
+	)
+	if err != nil {
+		if httpx.IsUniqueViolation(err) {
+			return nil, httpx.NewError(http.StatusConflict, "PROJECT_CODE_ALREADY_EXISTS", "Ya existe un proyecto con ese código")
+		}
+		return nil, err
+	}
+	p.StartDate = httpx.UTCPtr(p.StartDate)
+	p.EstimatedEndDate = httpx.UTCPtr(p.EstimatedEndDate)
+	p.CreatedAt = p.CreatedAt.UTC()
+
+	for idx, ch := range seededChapters {
+		orderIdx := ch.OrderIndex
+		if orderIdx == 0 {
+			orderIdx = ch.OrderSnake
+		}
+		if orderIdx == 0 {
+			orderIdx = idx + 1
+		}
+		var baseCost float64
+		for _, it := range ch.Items {
+			uc := it.UnitCost
+			if uc == 0 {
+				uc = it.UnitCostSnk
+			}
+			baseCost += it.Quantity * uc
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO project_costing_chapters (tenant_id, project_id, order_index, name, base_cost)
+			VALUES ($1, $2, $3, $4, $5)
+		`, tenantID, p.ID, orderIdx, ch.Name, baseCost); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
 func (r *PGRepository) FindProjectByID(ctx context.Context, id, tenantID string) (*ProjectWithBudget, error) {
 	var p ProjectWithBudget
 	err := r.pool.QueryRow(ctx, `
-		SELECT id, branch_id, client_id, deal_id, code, name, status, currency, initial_budget, start_date, estimated_end_date, created_at
+		SELECT id, COALESCE(branch_id::text, ''), COALESCE(client_id::text, ''), deal_id, budget_id, code, name, address, client_name, status, currency, initial_budget, start_date, estimated_end_date, created_at
 		FROM projects WHERE id = $1 AND tenant_id = $2
 	`, id, tenantID).Scan(
-		&p.ID, &p.BranchID, &p.ClientID, &p.DealID, &p.Code, &p.Name, &p.Status,
+		&p.ID, &p.BranchID, &p.ClientID, &p.DealID, &p.BudgetID, &p.Code, &p.Name, &p.Address, &p.ClientName, &p.Status,
 		&p.Currency, &p.InitialBudget, &p.StartDate, &p.EstimatedEndDate, &p.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -233,10 +395,10 @@ func (r *PGRepository) CreateProjectFromDeal(ctx context.Context, tenantID, deal
 	err = tx.QueryRow(ctx, `
 		INSERT INTO projects (tenant_id, branch_id, client_id, deal_id, code, name, status, currency, initial_budget, start_date, estimated_end_date)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-		RETURNING id, branch_id, client_id, deal_id, code, name, status, currency, initial_budget, start_date, estimated_end_date, created_at
+		RETURNING id, COALESCE(branch_id::text, ''), COALESCE(client_id::text, ''), deal_id, budget_id, code, name, address, client_name, status, currency, initial_budget, start_date, estimated_end_date, created_at
 	`, tenantID, values.BranchID, values.ClientID, dealID, values.Code, values.Name, values.Status,
 		values.Currency, values.InitialBudget, values.StartDate, values.EstimatedEndDate).Scan(
-		&p.ID, &p.BranchID, &p.ClientID, &p.DealID, &p.Code, &p.Name, &p.Status,
+		&p.ID, &p.BranchID, &p.ClientID, &p.DealID, &p.BudgetID, &p.Code, &p.Name, &p.Address, &p.ClientName, &p.Status,
 		&p.Currency, &p.InitialBudget, &p.StartDate, &p.EstimatedEndDate, &p.CreatedAt,
 	)
 	if err != nil {
@@ -335,6 +497,32 @@ func (s *Service) ConvertDealToProject(ctx context.Context, tenantID, dealID str
 	}, nil
 }
 
+func (s *Service) ListProjects(ctx context.Context, tenantID string) ([]ProjectResponse, error) {
+	return s.repo.ListProjects(ctx, tenantID)
+}
+
+func (s *Service) CreateDirectProject(ctx context.Context, tenantID string, input CreateDirectProjectInput) (*ProjectResponse, error) {
+	input.Name = strings.TrimSpace(input.Name)
+	input.Address = strings.TrimSpace(input.Address)
+	input.ClientName = strings.TrimSpace(input.ClientName)
+
+	if l := utf8.RuneCountInString(input.Name); l < 2 || l > 150 {
+		return nil, httpx.ValidationError("Datos inválidos", httpx.ValidationIssue{
+			Path:    "name",
+			Message: "El nombre del proyecto debe tener entre 2 y 150 caracteres",
+		})
+	}
+	if input.BudgetID != nil {
+		trimmed := strings.TrimSpace(*input.BudgetID)
+		if trimmed == "" {
+			input.BudgetID = nil
+		} else {
+			input.BudgetID = &trimmed
+		}
+	}
+	return s.repo.CreateDirectProject(ctx, tenantID, input)
+}
+
 func (s *Service) GetProject(ctx context.Context, tenantID, id string) (*ProjectResponse, error) {
 	p, err := s.repo.FindProjectByID(ctx, id, tenantID)
 	if err != nil {
@@ -373,11 +561,38 @@ func NewHandler(service *Service) *Handler {
 
 func (h *Handler) RegisterRoutes(r chi.Router, sec *middleware.Security) {
 	r.Route("/crm/projects", func(r chi.Router) {
+		r.With(sec.RequirePermissions("projects.view")).Get("/", h.listProjects)
+		r.With(sec.RequirePermissions("projects.create")).Post("/", h.createProject)
 		r.With(sec.RequirePermissions("projects.view")).Get("/{id}", h.getProject)
 		r.With(sec.RequirePermissions("projects.view")).Get("/{id}/budget", h.getProjectBudget)
 	})
 	r.With(sec.RequirePermissions("crm.deals.manage", "projects.create")).
 		Post("/crm/deals/{id}/convert-to-project", h.convertDealToProject)
+}
+
+func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {
+	authCtx, _ := middleware.AuthFromContext(r.Context())
+	items, err := h.service.ListProjects(r.Context(), authCtx.TenantID)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
+	authCtx, _ := middleware.AuthFromContext(r.Context())
+	var body CreateDirectProjectInput
+	if err := httpx.DecodeJSON(r, &body, false); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	res, err := h.service.CreateDirectProject(r.Context(), authCtx.TenantID, body)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, res)
 }
 
 func (h *Handler) getProject(w http.ResponseWriter, r *http.Request) {

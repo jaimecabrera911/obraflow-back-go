@@ -21,6 +21,12 @@ func (f *fakeProjectsRepo) FindDealForTenant(_ context.Context, _, _ string) (*D
 func (f *fakeProjectsRepo) FindApprovedQuote(_ context.Context, _, _ string) (*ApprovedQuote, error) {
 	return f.approved, nil
 }
+func (f *fakeProjectsRepo) ListProjects(_ context.Context, _ string) ([]ProjectResponse, error) {
+	return nil, nil
+}
+func (f *fakeProjectsRepo) CreateDirectProject(_ context.Context, _ string, input CreateDirectProjectInput) (*ProjectResponse, error) {
+	return &ProjectResponse{ID: "p-direct", Name: input.Name, Address: input.Address, ClientName: input.ClientName, Status: "active", Currency: "COP"}, nil
+}
 func (f *fakeProjectsRepo) FindProjectByID(_ context.Context, _, _ string) (*ProjectWithBudget, error) {
 	return f.project, nil
 }

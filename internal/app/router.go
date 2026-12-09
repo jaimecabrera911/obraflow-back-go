@@ -14,8 +14,10 @@ import (
 	"obraflow-back/internal/budgets"
 	"obraflow-back/internal/catalog"
 	"obraflow-back/internal/config"
+	"obraflow-back/internal/costing"
 	"obraflow-back/internal/crm"
 	"obraflow-back/internal/crypto"
+	"obraflow-back/internal/dailylogs"
 	"obraflow-back/internal/designs"
 	"obraflow-back/internal/docs"
 	"obraflow-back/internal/httpx"
@@ -81,6 +83,8 @@ func NewRouter(deps Dependencies) http.Handler {
 	budgetsHandler := budgets.NewHandler(budgets.NewService(budgets.NewPGRepository(deps.Pool)))
 	catalogHandler := catalog.NewHandler(catalog.NewService(catalog.NewPGRepository(deps.Pool)))
 	projectsHandler := projects.NewHandler(projects.NewService(projects.NewPGRepository(deps.Pool)))
+	costingHandler := costing.NewHandler(costing.NewService(costing.NewPGRepository(deps.Pool)))
+	dailyLogsHandler := dailylogs.NewHandler(dailylogs.NewService(dailylogs.NewPGRepository(deps.Pool)))
 
 	root := chi.NewRouter()
 	root.Use(middleware.CORS)
@@ -120,6 +124,8 @@ func NewRouter(deps Dependencies) http.Handler {
 		budgetsHandler.RegisterRoutes(r, sec)
 		catalogHandler.RegisterRoutes(r, sec)
 		projectsHandler.RegisterRoutes(r, sec)
+		costingHandler.RegisterRoutes(r, sec)
+		dailyLogsHandler.RegisterRoutes(r, sec)
 	})
 
 	return root

@@ -96,6 +96,9 @@ func (f *fakeRepo) Update(_ context.Context, id, _ string, input SaveBudgetInput
 func (f *fakeRepo) Delete(_ context.Context, _, _ string) (bool, error) {
 	return f.deleted, nil
 }
+func (f *fakeRepo) EnsureProjectForApprovedBudget(_ context.Context, _ string, _ *BudgetResponse) error {
+	return nil
+}
 
 func withCtx(req *http.Request, params map[string]string) *http.Request {
 	rctx := chi.NewRouteContext()

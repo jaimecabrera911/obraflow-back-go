@@ -73,6 +73,7 @@ type Repository interface {
 	Create(ctx context.Context, tenantID, userID string, input SaveBudgetInput) (*BudgetResponse, error)
 	Update(ctx context.Context, id, tenantID string, input SaveBudgetInput) (*BudgetResponse, error)
 	Delete(ctx context.Context, id, tenantID string) (bool, error)
+	EnsureProjectForApprovedBudget(ctx context.Context, tenantID string, budget *BudgetResponse) error
 }
 
 type PGRepository struct {
@@ -237,6 +238,88 @@ func (r *PGRepository) Delete(ctx context.Context, id, tenantID string) (bool, e
 	return tag.RowsAffected() > 0, nil
 }
 
+type approvedChapterSeed struct {
+	Name       string `json:"name"`
+	OrderIndex int    `json:"orderIndex"`
+	OrderSnake int    `json:"order_index"`
+	Items      []struct {
+		Quantity    float64 `json:"quantity"`
+		UnitCost    float64 `json:"unitCostInternal"`
+		UnitCostSnk float64 `json:"unit_cost_internal"`
+	} `json:"items"`
+}
+
+func (r *PGRepository) EnsureProjectForApprovedBudget(ctx context.Context, tenantID string, budget *BudgetResponse) error {
+	if budget == nil || (budget.Status != "approved" && budget.Status != "frozen") {
+		return nil
+	}
+
+	var exists bool
+	if err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE tenant_id = $1 AND budget_id = $2)`, tenantID, budget.ID).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+
+	var chapters []approvedChapterSeed
+	_ = json.Unmarshal(budget.Chapters, &chapters)
+
+	var totalDirectCost float64
+	for _, ch := range chapters {
+		for _, it := range ch.Items {
+			uc := it.UnitCost
+			if uc == 0 {
+				uc = it.UnitCostSnk
+			}
+			totalDirectCost += it.Quantity * uc
+		}
+	}
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	code := fmt.Sprintf("OBRA-%d", time.Now().UTC().UnixMilli()%1000000)
+	var projectID string
+	err = tx.QueryRow(ctx, `
+		INSERT INTO projects (tenant_id, budget_id, code, name, address, client_name, status, currency, initial_budget)
+		VALUES ($1, $2, $3, $4, $5, $6, 'active', 'COP', $7)
+		RETURNING id
+	`, tenantID, budget.ID, code, budget.Title, "Dirección por confirmar", budget.ClientName, int64(totalDirectCost)).Scan(&projectID)
+	if err != nil {
+		return err
+	}
+
+	for idx, ch := range chapters {
+		orderIdx := ch.OrderIndex
+		if orderIdx == 0 {
+			orderIdx = ch.OrderSnake
+		}
+		if orderIdx == 0 {
+			orderIdx = idx + 1
+		}
+		var baseCost float64
+		for _, it := range ch.Items {
+			uc := it.UnitCost
+			if uc == 0 {
+				uc = it.UnitCostSnk
+			}
+			baseCost += it.Quantity * uc
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO project_costing_chapters (tenant_id, project_id, order_index, name, base_cost)
+			VALUES ($1, $2, $3, $4, $5)
+		`, tenantID, projectID, orderIdx, ch.Name, baseCost); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit(ctx)
+}
+
 type Service struct {
 	repo Repository
 }
@@ -277,6 +360,9 @@ func (s *Service) Create(ctx context.Context, tenantID, userID string, input Sav
 		}
 		return nil, err
 	}
+	if err := s.repo.EnsureProjectForApprovedBudget(ctx, tenantID, res); err != nil {
+		return nil, err
+	}
 	return res, nil
 }
 
@@ -296,6 +382,9 @@ func (s *Service) Update(ctx context.Context, tenantID, id string, input SaveBud
 	}
 	if res == nil {
 		return nil, httpx.NewError(http.StatusNotFound, "NOT_FOUND", "El presupuesto no existe")
+	}
+	if err := s.repo.EnsureProjectForApprovedBudget(ctx, tenantID, res); err != nil {
+		return nil, err
 	}
 	return res, nil
 }
